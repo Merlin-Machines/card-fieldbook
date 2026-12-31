@@ -62,11 +62,13 @@ async function byCode(code, n) {
   for (const id of await setsFor(code)) for (const c of await loadSet(id) || []) if (C.num(c.localId) === C.num(n)) out.push({...c, set:setInfo[id][0], code:setInfo[id][1]});
   return out;
 }
+const sid = id => id.replace(/-[^-]*$/, ''), wordy = s => ' ' + s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+const byName = async q => (await api('cards?name=like:' + encodeURIComponent(q) + '&pagination:page=1&pagination:itemsPerPage=500') || []);
 async function card(id, fresh) {
   if (S.cards[id] && !fresh) return S.cards[id];
   const d = await api('cards/' + encodeURIComponent(id));
   if (!d || d.id !== id) throw Object.assign(Error('That card is missing from the card database.'), {gone:true});
-  return C.slim(d, await setCode((d.set || {}).id || id.replace(/-[^-]*$/, '')));
+  return C.slim(d, await setCode((d.set || {}).id || sid(id)));
 }
 async function pool(items, n, f) { const q = [...items]; await Promise.all(Array.from({length:Math.min(n, q.length)}, async () => { while (q.length) await f(q.shift()); })); }
 
@@ -128,14 +130,15 @@ async function find() {
   if (q.length < 2) { $('matches').innerHTML = $('hint').textContent = ''; return; }
   $('hint').textContent = 'Looking…';
   try {
-    const m = q.match(/^([A-Za-z0-9.-]{2,8})\s+#?\s*([A-Za-z]{0,4}\d+[A-Za-z]?)(?:\s*\/\s*\w+)?$/); let rows = [];
-    if (m) rows = await byCode(m[1], m[2]);
-    if (!rows.length) { rows = (await api('cards?name=like:' + encodeURIComponent(q) + '&pagination:page=1&pagination:itemsPerPage=250') || []).reverse(); await allSets(); }
+    // "Charizard 199" is a name and number, "MEG 77" is a set code and number. A whole-word name match wins.
+    const m = q.match(/^(.+?)\s+#?\s*([A-Za-z]{0,4}\d+[A-Za-z]?)(?:\s*\/\s*\w+)?$/); let rows = [];
+    if (m) { rows = (await byName(m[1])).filter(c => C.num(c.localId) === C.num(m[2]) && wordy(c.name).includes(wordy(m[1]))); if (me === turn && !rows.length && /^[A-Za-z0-9.-]{2,8}$/.test(m[1])) rows = await byCode(m[1], m[2]); }
+    if (me === turn && !rows.length) rows = await byName(q);
+    const all = await allSets(), order = Object.fromEntries(all.map((s, i) => [s.id, i])), names = Object.fromEntries(all.map(s => [s.id, s.name]));
     if (me !== turn) return;
-    const names = Object.fromEntries((await allSets()).map(s => [s.id, s.name]));
-    rows = rows.map(c => { const sid = c.id.replace(/-[^-]*$/, ''); return {...c, set:c.set || names[sid] || sid, code:c.code || (setInfo[sid] || [])[1]}; }).filter(c => (setInfo[c.id.replace(/-[^-]*$/, '')] || [])[2] !== 'tcgp' && !(c.image || '').includes('/tcgp/'));
-    if (me !== turn) return;
-    $('hint').textContent = rows.length ? (rows.length > 60 ? 'First 60 shown. Add the set code and number to narrow it.' : 'Tap your card.') : 'No match. Try the set code and number from the bottom corner.';
+    rows = rows.map(c => ({...c, set:c.set || names[sid(c.id)] || sid(c.id), code:c.code || (setInfo[sid(c.id)] || [])[1]})).filter(c => (setInfo[sid(c.id)] || [])[2] !== 'tcgp' && !(c.image || '').includes('/tcgp/'))
+      .sort((a, b) => (order[sid(a.id)] ?? 1e4) - (order[sid(b.id)] ?? 1e4));
+    $('hint').textContent = rows.length ? (rows.length > 60 ? 'Newest 60 of ' + rows.length + ' shown. Add the card number after the name to find yours.' : 'Tap your card.') : 'No match. Check the spelling, or try the set code and number from the bottom corner.';
     $('matches').innerHTML = rows.slice(0, 60).map(c => '<button data-pick="' + esc(c.id) + '">' + pic(c) + '<span><b>' + esc(c.name) + '</b><small>' + esc((c.code ? c.code + ' ' : '#') + c.localId + ' · ' + c.set) + '</small></span></button>').join('');
   } catch (e) { if (me === turn) $('hint').textContent = e.message; }
 }
@@ -192,7 +195,7 @@ async function check(body) {
   $('deckresult').innerHTML = '<p class="small">Checking ' + rows.length + ' cards…</p>';
   try {
     for (const code of new Set(rows.map(r => r.code))) await setsFor(code); // one code at a time, so the same set isn't fetched twice
-    await pool(rows, 4, async r => { const all = await byCode(r.code, r.num), hit = all.find(c => C.nameKey(c.name) === C.nameKey(r.name)) || all[0]; if (hit) found[r.code + ' ' + r.num + ' ' + r.name] = await card(hit.id); });
+    await pool(rows, 4, async r => { const all = await byCode(r.code, r.num), same = c => C.nameKey(c.name) === C.nameKey(r.name); let hit = all.find(same); if (!hit) for (const c of (await byName(r.name.replace(/\s+\([^)]+\)$/, ''))).filter(c => same(c) && C.num(c.localId) === r.num)) if (await setCode(sid(c.id)) === r.code && setInfo[sid(c.id)][2] !== 'tcgp') { hit = c; break; } if (hit) found[r.code + ' ' + r.num + ' ' + r.name] = await card(hit.id); });
   } catch (e) { if (me === deckTurn) $('deckresult').innerHTML = ''; throw e; }
   const cards = {...S.cards}; for (const c of Object.values(found)) cards[c.id] = c;
   const a = C.analyze(rows, S.lots, cards, (code, n, name) => found[code + ' ' + n + ' ' + name] || null);

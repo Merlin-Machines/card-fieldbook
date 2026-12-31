@@ -15,7 +15,7 @@
 <section id="collection" class="page">
  <div class="hero"><span>Raw collection value</span><strong id="value">$0.00</strong><p id="baseline"></p><button id="prices">Refresh prices</button></div>
  <div class="metrics" id="metrics"></div>
- <div id="welcome" class="panel" hidden><h2>Start with one card</h2><p>Tap Log a card, then type its name, or the set code and number printed in the bottom corner, like MEG 77.</p><p><b>On a phone, do this first:</b> open the browser's Share or menu button and choose Add to Home Screen, then open Fieldbook from there. An iPhone can clear a web page's saved cards after a week without a visit, and cards logged in Safari don't move to the Home Screen copy.</p><p>Your cards are saved only on this device, so save a backup now and then from the Backup tab.</p></div>
+ <div id="welcome" class="panel" hidden><h2>Start with one card</h2><p>Tap Log a card, then type its name and number, like Charizard 199, or the set code and number from the bottom corner, like MEG 77.</p><p><b>On a phone, do this first:</b> open the browser's Share or menu button and choose Add to Home Screen, then open Fieldbook from there. An iPhone can clear a web page's saved cards after a week without a visit, and cards logged in Safari don't move to the Home Screen copy.</p><p>Your cards are saved only on this device, so save a backup now and then from the Backup tab.</p></div>
  <div class="tools"><input type="search" id="filter" placeholder="Find in your cards" aria-label="Find in your cards"><select id="sort" aria-label="Sort cards"><option value="value">Highest value</option><option value="name">Name</option><option value="new">Newest first</option><option value="set">Set and number</option></select></div>
  <ul id="holdings" class="list"></ul>
 </section>
@@ -35,7 +35,7 @@
 </section>
 </main>
 <dialog id="add" aria-labelledby="addh"><div class="dh"><h2 id="addh">Log a card</h2><button class="close" aria-label="Close">×</button></div>
- <div id="finder"><label>Card name, or set code and number<input id="query" type="search" placeholder="Meowth ex or MEG 77" autocomplete="off" autocapitalize="off" enterkeyhint="search"></label><p id="hint" class="small" role="status"></p><div id="matches"></div></div><div id="confirm"></div></dialog>
+ <div id="finder"><label>Name, or set code and number<input id="query" type="search" placeholder="Charizard 199 or MEG 77" autocomplete="off" autocapitalize="off" enterkeyhint="search"></label><p id="hint" class="small" role="status"></p><div id="matches"></div></div><div id="confirm"></div></dialog>
 <dialog id="grader" aria-labelledby="grh"><div class="dh"><h2 id="grh">Worth grading?</h2><button class="close" aria-label="Close">×</button></div><div id="gradeform"></div></dialog>
 <noscript>Fieldbook needs JavaScript.</noscript>
 </body></html>
