@@ -140,6 +140,47 @@ function checkBackup(o) {
   for (const l of o.lots) if (typeof l.uid !== 'string' || !o.cards[l.card] || !Number.isInteger(l.quantity) || l.quantity < 1) throw Error('This backup has a damaged card entry. Nothing was changed.');
   return o;
 }
-const api = {num, norm, nameKey, cents, tier, quotes, slim, parseDeck, analyze, cheapest, mulligan, openOdds, prizedOdds, gradeCalc, parseCSV, toCSV, checkBackup, isEnglish};
+/* ---------- reading a card photo ---------- */
+// Print as the reader saw it, in letters only. Common digit for letter slips are put back.
+const letters = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/0/g, 'o').replace(/[1|!]/g, 'l').replace(/5/g, 's').replace(/[^a-z]/g, '');
+const coreName = s => String(s).replace(/\s+\([^)]+\)$/, '').replace(/[\s-]+(ex|gx|v|vmax|vstar|v-union|break|lv\.?\s*x|prime|legend|star|δ)$/i, '');
+// How well a name fits somewhere inside a line of print: 1 is exact, 0 is nothing alike.
+function inside(a, b) {
+  const n = a.length, m = b.length; if (!n || !m) return 0;
+  let p = new Array(m + 1).fill(0);
+  for (let i = 1; i <= n; i++) { const q = [i]; for (let j = 1; j <= m; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; }
+  return Math.max(0, 1 - Math.min(...p) / n);
+}
+function nameFit(name, lines) {
+  const k = letters(coreName(name)); if (!k) return 0; let best = 0;
+  for (const l of lines) { let t = letters(l); t = t.replace(/evolves?from.*/, ''); let f = inside(k, t); if (k.length < 5 && f < 1) f *= .6; best = Math.max(best, f - (k.length < 4 && t.length > k.length + 6 ? .3 : 0)); }
+  return best;
+}
+// Collector numbers in the print, like 077/132. totals holds the set sizes that exist, which settles smudged slashes.
+function readNumbers(lines, totals) {
+  const out = new Map(), loose = new Map(), add = (n, t, w) => { const N = num(n); if (!totals.has(+t) || N === '0' || (/^\d+$/.test(N) && +N > +t + 180)) return; const k = N + '/' + +t; out.set(k, (out.get(k) || 0) + w); };
+  const dig = s => s.replace(/[Oo@Q°]/g, '0').replace(/[Il|!\]\[]/g, '1').replace(/[Zz]/g, '2').replace(/[Ss]/g, '5').replace(/B/g, '8');
+  for (const line of lines) {
+    for (const m of line.matchAll(/(?<![A-Za-z0-9])((?:TG|GG|SV|RC|H)?)\s?([0-9OoIl|SsBZzQ@]{1,3})\s?[\/\\]\s?(?:TG|GG|SV|RC|H)?\s?([0-9OoIl|SsBZzQ@]{2,3})/g)) { const n = dig(m[2]), t = dig(m[3]); if (/^\d+$/.test(n + t)) { if (m[1]) loose.set(num(m[1] + n), 2); add(m[1] + n, t, 4); if (t.length === 3) add(m[1] + n, t.slice(0, 2), .5); } }
+    for (const m of line.matchAll(/[0-9OoIl|!\[\]SsBZQ@\/\\]{5,9}/g)) { // the slash often reads as 1, 7 or nothing
+      const s = dig(m[0].replace(/[\/\\]/g, '/')); if ((m[0].match(/\d/g) || []).length < 4) continue;
+      for (let a = 0; a <= Math.min(2, s.length - 5); a++) for (const nl of [3, 2, 1]) for (const g of [1, 0]) for (const tl of [3, 2]) {
+        const n = s.slice(a, a + nl), c = s.slice(a + nl, a + nl + g), t = s.slice(a + nl + g, a + nl + g + tl), rest = s.length - (a + nl + g + tl);
+        if (t.length < tl || rest < 0 || rest > 2 || !/^\d+$/.test(n + t) || (g && !/[\/17]/.test(c))) continue; add(n, t, (tl === 2 && /\d/.test(s[a + nl + g + tl] || '') ? .3 : 1) * (g ? 1.5 : .8) * (nl === 3 || n.length === t.length ? 1 : .4) * (a ? .5 : 1) * (rest ? .7 : 1));
+      }
+    }
+    for (const m of line.matchAll(/(?<![A-Za-z0-9\/])((?:SWSH|SM|XY|BW|TG|GG|DP|HGSS)?\d{2,3})(?![0-9])/g)) loose.set(num(m[1]), (loose.get(num(m[1])) || 0) + 1);
+  }
+  return {pairs:[...out].map(([k, w]) => { const [n, t] = k.split('/'); loose.set(n, (loose.get(n) || 0) + w); return {n, total:+t, w}; }).sort((a, b) => b.w - a.w), loose};
+}
+// Names worth searching for, best first.
+function guessNames(lines, known) {
+  const hits = []; for (const n of known) { const k = letters(n); if (k.length < 3) continue; const f = nameFit(n, lines); if (f >= (k.length < 6 ? .8 : .68)) hits.push({name:n, fit:f, size:k.length}); }
+  hits.sort((a, b) => b.fit * Math.min(8, b.size) - a.fit * Math.min(8, a.size));
+  const skip = /^(stage|basic|trainer|item|supporter|evolves|from|pokemon|tool|stadium|energy|special|ability|form|mega|evolved|team|this|that|your|when)$/, words = [];
+  for (const l of lines) { const w = String(l).split(/[^A-Za-z\u00c0-\u00ff'\u2019]+/).filter(x => x.length > 3 && !skip.test(letters(x))); if (w.length) words.push(...(w.length > 1 && w.length < 5 ? [w.join(' ')] : []), ...w.sort((a, b) => b.length - a.length).slice(0, 3)); }
+  return {names:hits.slice(0, 3), words:[...new Set(words)].slice(0, 6)};
+}
+const api = {num, norm, nameKey, cents, tier, quotes, slim, parseDeck, analyze, cheapest, mulligan, openOdds, prizedOdds, gradeCalc, parseCSV, toCSV, checkBackup, isEnglish, nameFit, readNumbers, guessNames};
 if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

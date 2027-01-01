@@ -89,7 +89,7 @@ function route() {
   $('title').textContent = TITLES[p]; $('openAdd').hidden = p !== 'collection'; note(''); scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
-const pic = (c, q = 'low') => c.image && c.image.startsWith('https://assets.tcgdex.net/') ? '<img loading="lazy" alt="" src="' + esc(c.image) + '/' + q + '.webp">' : '<i class="noimg"></i>';
+const pic = (c, q = 'low') => c.image && c.image.startsWith('https://assets.tcgdex.net/') ? '<img loading="lazy" crossorigin="anonymous" alt="" src="' + esc(c.image) + '/' + q + '.webp">' : '<i class="noimg"></i>';
 const lotTotal = l => (l.price || 0) * l.quantity;
 function render() {
   const n = S.lots.reduce((s, l) => s + l.quantity, 0);
@@ -120,13 +120,13 @@ $('filter').oninput = $('sort').onchange = () => { shown = 100; holdings(); };
 
 /* ---------- log and edit cards ---------- */
 let turn = 0, timer;
-function openAdd() { turn++; clearErr(); $('query').value = ''; $('matches').innerHTML = $('confirm').innerHTML = ''; $('hint').textContent = 'On an iPhone you can tap in the box and choose Scan Text to read the name off the card.'; $('finder').hidden = false; $('addh').textContent = 'Log a card'; $('add').showModal(); $('query').focus(); }
+function openAdd() { turn++; clearErr(); $('query').value = ''; $('matches').innerHTML = $('confirm').innerHTML = ''; $('seen').innerHTML = ''; $('photo').value = ''; $('hint').textContent = 'For a photo, lay one card flat on a plain surface and fill the picture with it. Keep light off the name and the small number at the bottom.'; $('finder').hidden = false; $('addh').textContent = 'Log a card'; $('add').showModal(); if (matchMedia('(pointer:fine)').matches) $('query').focus(); }
 $('openAdd').onclick = openAdd;
 document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('dialog').close());
 $('add').addEventListener('close', () => turn++);
 $('query').oninput = () => { clearTimeout(timer); timer = setTimeout(find, 350); };
 async function find() {
-  const me = ++turn, q = $('query').value.trim(); clearErr(); $('confirm').innerHTML = '';
+  const me = ++turn, q = $('query').value.trim(); clearErr(); $('confirm').innerHTML = $('seen').innerHTML = '';
   if (q.length < 2) { $('matches').innerHTML = $('hint').textContent = ''; return; }
   $('hint').textContent = 'Looking…';
   try {
@@ -134,17 +134,77 @@ async function find() {
     const m = q.match(/^(.+?)\s+#?\s*([A-Za-z]{0,4}\d+[A-Za-z]?)(?:\s*\/\s*\w+)?$/); let rows = [];
     if (m) { rows = (await byName(m[1])).filter(c => C.num(c.localId) === C.num(m[2]) && wordy(c.name).includes(wordy(m[1]))); if (me === turn && !rows.length && /^[A-Za-z0-9.-]{2,8}$/.test(m[1])) rows = await byCode(m[1], m[2]); }
     if (me === turn && !rows.length) rows = await byName(q);
-    const all = await allSets(), order = Object.fromEntries(all.map((s, i) => [s.id, i])), names = Object.fromEntries(all.map(s => [s.id, s.name]));
-    if (me !== turn) return;
-    rows = rows.map(c => ({...c, set:c.set || names[sid(c.id)] || sid(c.id), code:c.code || (setInfo[sid(c.id)] || [])[1]})).filter(c => (setInfo[sid(c.id)] || [])[2] !== 'tcgp' && !(c.image || '').includes('/tcgp/'))
-      .sort((a, b) => (order[sid(a.id)] ?? 1e4) - (order[sid(b.id)] ?? 1e4));
+    rows = await dress(rows, true); if (me !== turn) return;
     $('hint').textContent = rows.length ? (rows.length > 60 ? 'Newest 60 of ' + rows.length + ' shown. Add the card number after the name to find yours.' : 'Tap your card.') : 'No match. Check the spelling, or try the set code and number from the bottom corner.';
-    $('matches').innerHTML = rows.slice(0, 60).map(c => '<button data-pick="' + esc(c.id) + '">' + pic(c) + '<span><b>' + esc(c.name) + '</b><small>' + esc((c.code ? c.code + ' ' : '#') + c.localId + ' · ' + c.set) + '</small></span></button>').join('');
+    offer(rows);
   } catch (e) { if (me === turn) $('hint').textContent = e.message; }
 }
+// Adds set names, leaves out the phone game's cards, and can put the newest set first.
+async function dress(rows, sort) {
+  const all = await allSets(), order = Object.fromEntries(all.map((s, i) => [s.id, i])), names = Object.fromEntries(all.map(s => [s.id, s.name]));
+  rows = rows.map(c => ({...c, set:c.set || names[sid(c.id)] || sid(c.id), code:c.code || (setInfo[sid(c.id)] || [])[1]})).filter(c => (setInfo[sid(c.id)] || [])[2] !== 'tcgp' && !(c.image || '').includes('/tcgp/'));
+  return sort ? rows.sort((a, b) => (order[sid(a.id)] ?? 1e4) - (order[sid(b.id)] ?? 1e4)) : rows;
+}
+function offer(rows) { $('matches').innerHTML = rows.slice(0, 60).map(c => '<button data-pick="' + esc(c.id) + '">' + pic(c) + '<span><b>' + esc(c.name) + '</b><small>' + esc((c.code ? c.code + ' ' : '#') + c.localId + ' · ' + c.set) + '</small></span></button>').join(''); }
+
+/* ---------- card photos: read on this device, then you pick the match ---------- */
+const nearly = .5, good = .66; // how much of a name must be readable
+async function compare(mine, rows) { await pool(rows, 10, async c => { c.sim = await CardPhoto.match(mine, c.image && c.image.startsWith('https://assets.tcgdex.net/') ? c.image + '/low.webp' : ''); }); return rows; }
+// Cards whose number and set size fit the print, scored by how well the name fits.
+async function byPrint(read) {
+  const all = await allSets(), size = s => (s.cardCount || {}).official, {pairs, loose} = C.readNumbers(read.n, new Set(all.map(size).filter(Boolean))), out = new Map(), top = pairs.length ? pairs[0].w : 0;
+  for (const p of pairs.filter(p => p.w >= top * .25).slice(0, 5)) {
+    const ids = all.filter(s => size(s) === p.total && (setInfo[s.id] || [])[2] !== 'tcgp').map(s => s.id); await Promise.all(ids.map(loadSet));
+    for (const id of ids) if ((setInfo[id] || [])[2] !== 'tcgp') for (const c of setCards[id] || []) if (C.num(c.localId) === p.n && !out.has(c.id)) out.set(c.id, {...c, fit:C.nameFit(c.name, read.t), near:p.w / top, clear:p.w >= 3 && p.w === top});
+  }
+  // promos have a set code and a number but no set size
+  for (const id of ['svp', 'mep']) if (read.n.some(l => l.toUpperCase().includes(id.toUpperCase())) && all.some(s => s.id === id)) for (const c of await loadSet(id) || []) if (loose.has(C.num(c.localId)) && !out.has(c.id)) out.set(c.id, {...c, fit:C.nameFit(c.name, read.t), near:.7});
+  return {rows:[...out.values()], loose};
+}
+// The name alone fits many printings. A number that was partly read, and the picture, narrow them down.
+async function byLook(read, loose) {
+  const g = C.guessNames(read.t, self.POKEMON || []), out = new Map();
+  for (const q of [...g.names.map(n => n.name), ...(g.names.length && g.names[0].fit > .85 ? [] : g.words)]) for (const c of await byName(q)) { const fit = C.nameFit(c.name, read.t); if (fit >= good && !out.has(c.id)) out.set(c.id, {...c, fit, near:Math.min(1, loose.get(C.num(c.localId)) || 0)}); }
+  const rows = await dress([...out.values()], true); return rows.sort((a, b) => b.near - a.near || Math.round(b.fit * 5) - Math.round(a.fit * 5)).slice(0, 260);
+}
+// a clearly read number and name count even when the picture looks different, as with a foil version
+const rate = c => Math.max(c.sim == null ? .45 : c.sim, c.clear && c.fit >= .85 ? .3 : 0) + (c.fit || 0) * .15 + (c.near || 0) * .1;
+async function fromPhoto(file) {
+  const me = ++turn, gone = () => me !== turn, say = t => { if (!gone()) $('hint').textContent = t; }; clearErr(); $('query').value = ''; $('matches').innerHTML = $('confirm').innerHTML = $('seen').innerHTML = ''; say('Opening the photo…');
+  try {
+    const canvas = await CardPhoto.open(file); await new Promise(r => setTimeout(r, 30)); if (gone()) return;
+    const im = CardPhoto.pixels(canvas), quads = CardPhoto.corners(canvas).map(q => q.Q), flip = Q => [Q[2], Q[3], Q[0], Q[1]], mine = CardPhoto.views(im, quads.length ? [...quads, flip(quads[0])] : [[[0, 0], [canvas.width, 0], [canvas.width, canvas.height], [0, canvas.height]]]);
+    const show = Q => { const o = CardPhoto.sheet(CardPhoto.flat(im, Q, [0, 0, 1, 1], 240)); o.setAttribute('role', 'img'); o.setAttribute('aria-label', 'Your photo'); $('seen').replaceChildren(o); };
+    if (quads.length) show(quads[0]); say('Reading the card…');
+    CardPhoto.listen(m => { if (/loading|initiali/.test(m.status)) say('Getting the card reader ready. The first time takes longer…'); });
+    const ready = CardPhoto.load(); allSets().catch(() => {}); await ready; if (gone()) return; say('Reading the card…');
+    let sure = [], maybe = new Map(), lookedFor = '';
+    const keep = rows => { for (const c of rows) if (!maybe.has(c.id) || rate(maybe.get(c.id)) < rate(c)) maybe.set(c.id, c); };
+    // number, name and picture all agree
+    const check = async r => {
+      const {rows} = await byPrint(r); keep(rows); const fit = rows.filter(c => c.fit >= nearly).sort((a, b) => rate(b) - rate(a)).slice(0, 12); if (!fit.length) return false; await compare(mine, fit);
+      sure = fit.filter(c => c.sim == null ? c.fit >= good && c.near > .6 : c.sim > (c.fit >= .85 && c.clear ? .33 : c.fit >= good ? .5 : .6)).sort((a, b) => rate(b) - rate(a)); sure = sure.filter(c => rate(c) > rate(sure[0]) - .15); return sure.length > 0;
+    };
+    // no readable number: the name, then the closest picture
+    const between = async r => {
+      const rows = await byLook(r, C.readNumbers(r.n, new Set()).loose), key = rows.map(c => c.id).join(); if (gone() || !rows.length || key === lookedFor) return false; lookedFor = key; say('Comparing pictures…'); await compare(mine, rows); if (gone()) return true; keep(rows);
+      const best = rows.filter(c => c.sim != null).sort((a, b) => rate(b) - rate(a)); say('Reading the card…');
+      if (best.length && best[0].sim > .55 && (best.length < 2 || rate(best[0]) - rate(best[1]) > .1)) { sure = best.filter(c => c.sim > .35).slice(0, 5); return true; } return false;
+    };
+    const read = await CardPhoto.scan(canvas, quads, check, between, gone); if (gone() || !read) return;
+    let rows = sure, told = sure.length === 1 ? 'Is this your card? Check the picture and number, then tap it.' : 'Closest match first. Check the picture and number, then tap your card.';
+    if (!sure.length) {
+      await compare(mine, [...maybe.values()].filter(c => c.sim === undefined).slice(0, 60)); rows = [...maybe.values()].sort((a, b) => rate(b) - rate(a)).slice(0, 20);
+      if (!rows.length || rate(rows[0]) < .4) { rows = []; told = "Couldn't read this one. Try again closer and straight above, with less shine, or type the name and number."; }
+      else told = 'Not certain about this one. Check the picture and number, then tap your card, or type its name and number.';
+    }
+    rows = await dress(rows); if (gone()) return; if (sure.length) show(read.Q); offer(rows); say(told);
+  } catch (e) { say(e.message); }
+}
+$('photo').onchange = () => { const f = $('photo').files[0]; if (f) fromPhoto(f).finally(() => { $('photo').value = ''; }); };
 const opts = (list, v) => list.map(x => '<option value="' + esc(x) + '"' + (x === v ? ' selected' : '') + '>' + esc(label(x)) + '</option>').join('');
 async function choose(id, lot) {
-  const me = ++turn; $('matches').innerHTML = ''; $('finder').hidden = !!lot; $('hint').textContent = lot ? '' : 'Getting the card…';
+  const me = ++turn; $('matches').innerHTML = $('seen').innerHTML = ''; $('finder').hidden = !!lot; $('hint').textContent = lot ? '' : 'Getting the card…';
   const c = await card(id); if (me !== turn) return; $('hint').textContent = '';
   const finishes = [...new Set([...Object.keys(c.quotes), ...(lot ? [lot.variant] : []), 'normal', 'reverseHolofoil', 'holofoil'])];
   $('confirm').innerHTML = '<div class="preview">' + pic(c) + '<div><h3>' + esc(c.name) + '</h3><p>' + esc(c.set) + '<br>' + esc(c.code + ' ' + c.num) + '</p><small>Standard: ' + esc(c.legal) + (c.mark ? ' · Mark ' + esc(c.mark) : '') + '</small></div></div><form id="lotform"><div class="grid">'

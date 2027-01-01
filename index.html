@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self';style-src 'self';img-src 'self' data: https://assets.tcgdex.net;connect-src 'self' https://api.tcgdex.net;manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' 'wasm-unsafe-eval';style-src 'self';img-src 'self' data: blob: https://assets.tcgdex.net;connect-src 'self' https://api.tcgdex.net;manifest-src 'self';worker-src 'self';base-uri 'none';form-action 'none'">
 <meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#163e35">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Fieldbook">
 <title>Fieldbook</title>
-<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=3">
-<script src="core.js?v=3" defer></script><script src="app.js?v=3" defer></script></head>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><link rel="stylesheet" href="style.css?v=4">
+<script src="core.js?v=4" defer></script><script src="names.js?v=4" defer></script><script src="photo.js?v=4" defer></script><script src="app.js?v=4" defer></script></head>
 <body>
 <nav aria-label="Sections"><b class="brand">Fieldbook</b><a href="#collection">Cards</a><a href="#decks">Decks</a><a href="#grading">Grading</a><a href="#backup">Backup</a></nav>
 <main>
@@ -15,7 +15,7 @@
 <section id="collection" class="page">
  <div class="hero"><span>Raw collection value</span><strong id="value">$0.00</strong><p id="baseline"></p><button id="prices">Refresh prices</button></div>
  <div class="metrics" id="metrics"></div>
- <div id="welcome" class="panel" hidden><h2>Start with one card</h2><p>Tap Log a card, then type its name and number, like Charizard 199, or the set code and number from the bottom corner, like MEG 77.</p><p><b>On a phone, do this first:</b> open the browser's Share or menu button and choose Add to Home Screen, then open Fieldbook from there. An iPhone can clear a web page's saved cards after a week without a visit, and cards logged in Safari don't move to the Home Screen copy.</p><p>Your cards are saved only on this device, so save a backup now and then from the Backup tab.</p></div>
+ <div id="welcome" class="panel" hidden><h2>Start with one card</h2><p>Tap Log a card, then take a photo of it, or type its name and number, like Charizard 199, or the set code and number from the bottom corner, like MEG 77.</p><p><b>On a phone, do this first:</b> open the browser's Share or menu button and choose Add to Home Screen, then open Fieldbook from there. An iPhone can clear a web page's saved cards after a week without a visit, and cards logged in Safari don't move to the Home Screen copy.</p><p>Your cards are saved only on this device, so save a backup now and then from the Backup tab.</p></div>
  <div class="tools"><input type="search" id="filter" placeholder="Find in your cards" aria-label="Find in your cards"><select id="sort" aria-label="Sort cards"><option value="value">Highest value</option><option value="name">Name</option><option value="new">Newest first</option><option value="set">Set and number</option></select></div>
  <ul id="holdings" class="list"></ul>
 </section>
@@ -31,11 +31,12 @@
  <div class="panel"><h2>Save a backup</h2><p id="lastbackup"></p><p>Your cards live only on this device. Clearing the browser's data or losing the phone loses them, so keep a backup file somewhere else.</p><button id="save" class="primary">Save backup file</button></div>
  <div class="panel"><h2>Open a backup</h2><p>Use this to move to a computer or a new phone. It replaces what is on this device.</p><label>Backup file<input id="restore" type="file" accept=".json,application/json"></label><div id="restoreask"></div></div>
  <div class="panel"><h2>Spreadsheets</h2><p>Bring in a CSV from PokeScope or Fieldbook, or save yours as a CSV.</p><label>CSV file<input id="csv" type="file" accept=".csv,text/csv"></label><div class="row"><button id="importcsv">Import CSV</button><button id="exportcsv">Save CSV</button></div></div>
+ <p class="small">Card photos are read on this device and never sent anywhere. The reader is <a href="https://github.com/naptha/tesseract.js" target="_blank" rel="noreferrer">Tesseract.js</a>, and it can misread, so check each match.</p>
  <p class="small">Card details, pictures and prices come from <a href="https://tcgdex.dev" target="_blank" rel="noreferrer">TCGdex</a>, a free public database. Prices are TCGplayer market prices for near mint cards. Fieldbook isn't made or endorsed by Nintendo or The Pokémon Company.</p>
 </section>
 </main>
 <dialog id="add" aria-labelledby="addh"><div class="dh"><h2 id="addh">Log a card</h2><button class="close" aria-label="Close">×</button></div>
- <div id="finder"><label>Name, or set code and number<input id="query" type="search" placeholder="Charizard 199 or MEG 77" autocomplete="off" autocapitalize="off" enterkeyhint="search"></label><p id="hint" class="small" role="status"></p><div id="matches"></div></div><div id="confirm"></div></dialog>
+ <div id="finder"><label class="snap">Take or choose a photo<input id="photo" type="file" accept="image/*"></label><div id="seen"></div><label>Name, or set code and number<input id="query" type="search" placeholder="Charizard 199 or MEG 77" autocomplete="off" autocapitalize="off" enterkeyhint="search"></label><p id="hint" class="small" role="status"></p><div id="matches"></div></div><div id="confirm"></div></dialog>
 <dialog id="grader" aria-labelledby="grh"><div class="dh"><h2 id="grh">Worth grading?</h2><button class="close" aria-label="Close">×</button></div><div id="gradeform"></div></dialog>
 <noscript>Fieldbook needs JavaScript.</noscript>
 </body></html>
